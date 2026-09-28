@@ -1,5 +1,5 @@
 import {NgTemplateOutlet} from '@angular/common';
-import {Component, Injector, afterNextRender, booleanAttribute, computed, ElementRef, inject, input, output, signal, type OnInit} from '@angular/core';
+import {Component, Injector, afterNextRender, booleanAttribute, computed, ElementRef, inject, input, linkedSignal, model, output, signal} from '@angular/core';
 import {TranslocoPipe} from '@jsverse/transloco';
 import {LucideCheck, LucideChevronDown, LucideSearch, LucideX} from '@lucide/angular';
 
@@ -16,7 +16,12 @@ import {
   checkIndicatorIconClass,
   checkIndicatorUncheckedClass,
 } from '../../ui/checkbox/check-indicator.styles';
-import {type BrowseFilterGroup, type BrowseFilterRangeCommit, type BrowseFilterToggle, type BrowseFilterValue} from '../facets';
+import {
+  type BrowseFilterGroup,
+  type BrowseFilterRangeCommit,
+  type BrowseFilterToggle,
+  type BrowseFilterValue,
+} from '../facets';
 import {BrowseFacetRangeInputsComponent} from './facet-range-inputs.component';
 
 const COLLAPSED_VALUE_COUNT = 8;
@@ -41,8 +46,10 @@ const REVEAL_CLASS = 'grid transition-[grid-template-rows] duration-200 ease-out
   host: {class: 'block scroll-mt-[calc(var(--page-stuck-offset,0px)+8px)] border-t border-border/50 pt-2 first:border-t-0 first:pt-0'},
   templateUrl: './filter-section.component.html',
 })
-export class BrowseFilterSectionComponent<K extends string = string> implements OnInit {
+export class BrowseFilterSectionComponent<K extends string = string> {
   readonly group = input.required<BrowseFilterGroup<K>>();
+  readonly open = model(false);
+  readonly search = model('');
   readonly alwaysShowBoxes = input(false, {transform: booleanAttribute});
   readonly toggleValue = output<BrowseFilterToggle<K>>();
   readonly commitRange = output<BrowseFilterRangeCommit<K>>();
@@ -50,11 +57,16 @@ export class BrowseFilterSectionComponent<K extends string = string> implements 
   private readonly injector = inject(Injector);
 
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-  protected readonly disclosure = signal<'unopened' | 'open' | 'closed'>('unopened');
+  protected readonly everOpened = linkedSignal<boolean, boolean>({
+    source: this.open,
+    computation: (open, previous) => open || (previous?.value ?? false),
+  });
   protected readonly expanded = signal(false);
-  protected readonly searching = signal(false);
-  protected readonly search = signal('');
-  protected readonly isOpen = computed(() => this.disclosure() === 'open');
+  protected readonly searching = linkedSignal<string, boolean>({
+    source: this.search,
+    computation: (term, previous) => (previous?.value ?? false) || term !== '',
+  });
+  protected readonly revealed = computed(() => this.open() && !this.group().loading);
 
   protected readonly checkIconClass = checkIndicatorIconClass;
   protected readonly expandRowClass =
@@ -63,15 +75,8 @@ export class BrowseFilterSectionComponent<K extends string = string> implements 
     'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary ' +
     'pointer-coarse:min-h-11 pointer-coarse:text-[13px] pointer-coarse:pl-9';
 
-  ngOnInit(): void {
-    const group = this.group();
-    if (group.defaultOpen || this.selectedCount() > 0) {
-      this.disclosure.set('open');
-    }
-  }
-
   protected toggleOpen(): void {
-    this.disclosure.set(this.isOpen() ? 'closed' : 'open');
+    this.open.update(open => !open);
   }
 
   protected readonly selectedCount = computed(() => {
@@ -105,16 +110,19 @@ export class BrowseFilterSectionComponent<K extends string = string> implements 
     }
   }
 
-  protected readonly headerSearchable = computed(() => this.isOpen() && this.group().values.length > this.foldLimit());
+  protected readonly headerSearchable = computed(() => this.open() && this.group().values.length > this.foldLimit());
 
   protected toggleSearch(input: AppInputComponent): void {
-    this.searching.update(searching => !searching);
     if (this.searching()) {
-      afterNextRender(() => input.focus({preventScroll: true}), {injector: this.injector});
+      this.searching.set(false);
+      this.search.set('');
+      return;
     }
+    this.searching.set(true);
+    afterNextRender(() => input.focus({preventScroll: true}), {injector: this.injector});
   }
 
-  protected readonly activeQuery = computed(() => this.searching() ? this.search().trim() : '');
+  protected readonly activeQuery = computed(() => this.search().trim());
 
   protected matches(query: string): BrowseFilterValue[] {
     const needle = normalizeLocalSearchTerm(query);
